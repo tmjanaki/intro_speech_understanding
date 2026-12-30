@@ -1,52 +1,37 @@
 import numpy as np
 
 def VAD(waveform, Fs):
-    '''
-    Extract the segments that have energy greater than 10% of maximum.
-    Calculate the energy in frames that have 25ms frame length and 10ms frame step.
-    
-    @params:
-    waveform (np.ndarray(N)) - the waveform
-    Fs (scalar) - sampling rate
-    
-    @returns:
-    segments (list of arrays) - list of the waveform segments where energy is 
-       greater than 10% of maximum energy
-    '''
-    raise RuntimeError("You need to change this part")
+    frame_length = int(0.025 * Fs)
+    step = int(0.01 * Fs)
+    frames = waveform_to_frames(waveform, frame_length, step)
+    energy = np.sum(np.square(frames.astype(float)), axis=1)
+    active = energy > 0.1 * np.amax(energy)
+    edges = np.diff(np.concatenate(([0], active.astype(int), [0])))
+    starts = np.flatnonzero(edges == 1)
+    ends = np.flatnonzero(edges == -1)
+    return [waveform[s * step:e * step] for s, e in zip(starts, ends)]
+
 
 def segments_to_models(segments, Fs):
-    '''
-    Create a model spectrum from each segment:
-    Pre-emphasize each segment, then calculate its spectrogram with 4ms frame length and 2ms step,
-    then keep only the low-frequency half of each spectrum, then average the low-frequency spectra
-    to make the model.
-    
-    @params:
-    segments (list of arrays) - waveform segments that contain speech
-    Fs (scalar) - sampling rate
-    
-    @returns:
-    models (list of arrays) - average log spectra of pre-emphasized waveform segments
-    '''
-    raise RuntimeError("You need to change this part")
+    frame_length = int(0.004 * Fs)
+    step = int(0.002 * Fs)
+    models = []
+    for segment in segments:
+        x = segment.astype(float)
+        emphasized = np.append(x[0], x[1:] - 0.97 * x[:-1])
+        frames = waveform_to_frames(emphasized, frame_length, step)
+        spectrogram = mstft_to_spectrogram(frames_to_mstft(frames))
+        low = spectrogram[:, :frame_length // 2]
+        models.append(np.mean(low, axis=0))
+    return models
+
 
 def recognize_speech(testspeech, Fs, models, labels):
-    '''
-    Chop the testspeech into segments using VAD, convert it to models using segments_to_models,
-    then compare each test segment to each model using cosine similarity,
-    and output the label of the most similar model to each test segment.
-    
-    @params:
-    testspeech (array) - test waveform
-    Fs (scalar) - sampling rate
-    models (list of Y arrays) - list of model spectra
-    labels (list of Y strings) - one label for each model
-    
-    @returns:
-    sims (Y-by-K array) - cosine similarity of each model to each test segment
-    test_outputs (list of strings) - recognized label of each test segment
-    '''
-    raise RuntimeError("You need to change this part")
-
-
+    test_models = segments_to_models(VAD(testspeech, Fs), Fs)
+    Y = np.array(models)
+    X = np.array(test_models)
+    Y = Y / np.linalg.norm(Y, axis=1, keepdims=True)
+    X = X / np.linalg.norm(X, axis=1, keepdims=True)
+    sims = Y @ X.T
+    test_outputs = [labels[i] for i in np.argmax(sims, axis=0)]
+    return sims, test_outputs
