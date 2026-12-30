@@ -1,53 +1,52 @@
 import numpy as np
 import torch, torch.nn
 
-def get_features(waveform, Fs):
-    '''
-    Get features from a waveform.
-    @params:
-    waveform (numpy array) - the waveform
-    Fs (scalar) - sampling frequency.
 
-    @return:
-    features (NFRAMES,NFEATS) - numpy array of feature vectors:
-        Pre-emphasize the signal, then compute the spectrogram with a 4ms frame length and 2ms step,
-        then keep only the low-frequency half (the non-aliased half).
-    labels (NFRAMES) - numpy array of labels (integers):
-        Calculate VAD with a 25ms window and 10ms skip. Find start time and end time of each segment.
-        Then give every non-silent segment a different label.  Repeat each label five times.
-    
-    '''
-    raise RuntimeError("You need to change this part")
+def get_features(waveform, Fs):
+    x = waveform.astype(float)
+
+    emphasized = np.append(x[0], x[1:] - 0.97 * x[:-1])
+    frames = waveform_to_frames(emphasized, int(0.004 * Fs), int(0.002 * Fs))
+    spectrogram = mstft_to_spectrogram(frames_to_mstft(frames))
+    features = spectrogram[:, :int(0.004 * Fs) // 2]
+
+    vad_frames = waveform_to_frames(x, int(0.025 * Fs), int(0.01 * Fs))
+    energy = np.sum(np.square(vad_frames), axis=1)
+    active = energy > 0.1 * np.amax(energy)
+    onsets = np.diff(np.concatenate(([0], active.astype(int)))) == 1
+    labels = np.where(active, np.cumsum(onsets), 0)
+    labels = np.repeat(labels, 5)
+
+    num_frames = min(len(features), len(labels))
+    return features[:num_frames], labels[:num_frames]
+
 
 def train_neuralnet(features, labels, iterations):
-    '''
-    @param:
-    features (NFRAMES,NFEATS) - numpy array of feature vectors:
-        Pre-emphasize the signal, then compute the spectrogram with a 4ms frame length and 2ms step.
-    labels (NFRAMES) - numpy array of labels (integers):
-        Calculate VAD with a 25ms window and 10ms skip. Find start time and end time of each segment.
-        Then give every non-silent segment a different label.  Repeat each label five times.
-    iterations (scalar) - number of iterations of training
+    X = torch.tensor(features, dtype=torch.float32)
+    y = torch.tensor(labels, dtype=torch.long)
+    nfeats = X.shape[1]
+    nlabels = int(y.max()) + 1
 
-    @return:
-    model - a neural net model created in pytorch, and trained using the provided data
-    lossvalues (numpy array, length=iterations) - the loss value achieved on each iteration of training
+    model = torch.nn.Sequential(
+        torch.nn.LayerNorm(nfeats),
+        torch.nn.Linear(nfeats, nlabels),
+    )
+    loss_function = torch.nn.CrossEntropyLoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.01)
+    lossvalues = np.zeros(iterations)
 
-    The model should be Sequential(LayerNorm, Linear), 
-    input dimension = NFEATS = number of columns in "features",
-    output dimension = 1 + max(labels)
+    for i in range(iterations):
+        optimizer.zero_grad()
+        loss = loss_function(model(X), y)
+        loss.backward()
+        optimizer.step()
+        lossvalues[i] = loss.item()
 
-    The lossvalues should be computed using a CrossEntropy loss.
-    '''
-    raise RuntimeError("You need to change this part")
+    return model, lossvalues
+
 
 def test_neuralnet(model, features):
-    '''
-    @param:
-    model - a neural net model created in pytorch, and trained
-    features (NFRAMES, NFEATS) - numpy array
-    @return:
-    probabilities (NFRAMES, NLABELS) - model output, transformed by softmax, detach().numpy().
-    '''
-    raise RuntimeError("You need to change this part")
-
+    X = torch.tensor(features, dtype=torch.float32)
+    with torch.no_grad():
+        probabilities = torch.softmax(model(X), dim=1)
+    return probabilities.numpy()
